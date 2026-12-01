@@ -648,3 +648,97 @@ test('canvas fallback deduplicates identical size reports and direct stream repo
     engine.handle({ type: 'close' })
   }
 })
+
+test('hostProxy routes custom-scheme host stream and control through main thread while keeping direct video in worker', async () => {
+  const workerFetches = []
+  const hostMessages = []
+  const written = []
+  let sidecarController = null
+  const canvas = { width: 300, height: 150, getContext: () => ({ fillRect() {}, setTransform() {}, drawImage() {} }) }
+  const createEngine = runInNewContext(`${source}\ncreateMirrorEngine`, {
+    self: { atob }, AbortController, TextDecoder, ReadableStream, setTimeout, clearTimeout,
+    setInterval() { return 1 }, clearInterval() {},
+    fetch: async (url) => {
+      const target = String(url)
+      workerFetches.push(target)
+      if (target.startsWith('dsh-app://')) return new Response(null, { status: 403 })
+      if (target.endsWith('/codec')) {
+        return new Response(JSON.stringify({ display: { width: 1080, height: 1920, rotation: 0 } }), { status: 200 })
+      }
+      if (target.endsWith('/audio.bin')) {
+        return new Response(null, { status: 503 })
+      }
+      if (target.endsWith('/stream.bin')) {
+        return new Response(new ReadableStream({ start(c) { sidecarController = c } }))
+      }
+      return new Response(null, { status: 404 })
+    },
+    EncodedVideoChunk: class { constructor(data) { Object.assign(this, data) } },
+    VideoDecoder: class {
+      constructor({ output }) { this.output = output }
+      configure() { this.state = 'configured' }
+      decode() { this.output({ displayWidth: 1080, displayHeight: 1920, close() {} }) }
+      close() { this.state = 'closed' }
+    }
+  })
+  const engine = createEngine({ canvas, post: (m) => hostMessages.push(m) })
+  engine.handle({
+    type: 'video-writable',
+    writable: {
+      getWriter: () => ({
+        desiredSize: 2,
+        ready: Promise.resolve(),
+        write: (f) => { written.push([f.displayWidth, f.displayHeight]); return Promise.resolve() }
+      })
+    }
+  })
+  const sidecar = (type, body) => {
+    const prefix = Buffer.alloc(4)
+    prefix.writeUInt32BE(body.length + 1)
+    return Buffer.concat([prefix, Buffer.of(type), body])
+  }
+  engine.handle({
+    type: 'open',
+    hostProxy: true,
+    streamUrl: 'dsh-app://app/dsh-phone-mirror/api/stream?tabId=phone-mirror',
+    controlUrl: 'dsh-app://app/dsh-phone-mirror/api/control?tabId=phone-mirror',
+    directVideoUrl: 'http://127.0.0.1:49152/stream.bin'
+  })
+  try {
+    const openMsg = hostMessages.find((m) => m.type === 'host-stream-open')
+    assert.ok(openMsg, '应请求主线程代开宿主流')
+    assert.equal(openMsg.url, 'dsh-app://app/dsh-phone-mirror/api/stream?tabId=phone-mirror')
+
+    engine.handle({ type: 'host-stream-open-ok', id: openMsg.id, status: 200 })
+    engine.handle({
+      type: 'host-stream-chunk',
+      id: openMsg.id,
+      chunk: frame(KIND.META, Buffer.from(JSON.stringify({
+        type: 'meta', platform: 'ios', audio: true,
+        screen: { width: 1080, height: 1920 },
+        videoCodec: 'hvc1.test', videoDescription: 'AA=='
+      })))
+    })
+    for (let i = 0; i < 40 && !sidecarController; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.ok(sidecarController, '宿主流建连后应由 Worker 直连 /stream.bin')
+    sidecarController.enqueue(sidecar(2, Buffer.of(1)))
+    for (let i = 0; i < 40 && (written.length === 0 || !hostMessages.some((m) => m.type === 'host-control')); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.deepEqual(written, [[1080, 1920]])
+    assert.ok(
+      hostMessages.some((m) => m.type === 'host-control' && m.url.includes('kind=audio-relay&on=1')),
+      '直连音频不可用时应通过主线程代理请求宿主音频中转'
+    )
+    assert.equal(
+      workerFetches.some((u) => u.startsWith('dsh-app://')),
+      false,
+      'Worker 侧不应直接请求 dsh-app:// 宿主地址'
+    )
+  } finally {
+    engine.handle({ type: 'close' })
+  }
+  assert.ok(hostMessages.some((m) => m.type === 'host-stream-close'))
+})

@@ -66,6 +66,31 @@ test('android direct bridge streams frames, replays cached configs to new subscr
     })
     assert.equal(denied.status, 403)
 
+    // 放行 DSH Desktop 应用来源（dsh-app://app）及其 OPTIONS 预检，拒绝其他 dsh-app 主机。
+    const deniedAppHost = await fetch(`${base}/reset`, {
+      method: 'POST',
+      headers: { origin: 'dsh-app://shell' }
+    })
+    assert.equal(deniedAppHost.status, 403)
+
+    const preflight = await fetch(`${base}/control`, {
+      method: 'OPTIONS',
+      headers: {
+        origin: 'dsh-app://app',
+        'access-control-request-private-network': 'true'
+      }
+    })
+    assert.equal(preflight.status, 204)
+    assert.equal(preflight.headers.get('access-control-allow-origin'), 'dsh-app://app')
+    assert.equal(preflight.headers.get('access-control-allow-private-network'), 'true')
+
+    const desktopReset = await fetch(`${base}/reset`, {
+      method: 'POST',
+      headers: { origin: 'dsh-app://app' }
+    })
+    assert.equal(desktopReset.status, 200)
+    assert.equal(desktopReset.headers.get('access-control-allow-origin'), 'dsh-app://app')
+
     const ac = new AbortController()
     const streamRes = await fetch(`${base}/frames.bin`, {
       signal: ac.signal,

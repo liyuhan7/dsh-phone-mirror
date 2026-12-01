@@ -992,6 +992,69 @@ def _scroll_report(dx: int, dy: int, phase: int, momentum: int = 0) -> bytes:
     )
 
 
+def _is_allowed_origin(origin: Optional[str]) -> bool:
+    """只放行本机回环页与 DSH Desktop 应用来源（dsh-app://app）。"""
+    if not origin or origin == "null":
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(origin)
+    except ValueError:
+        return False
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if scheme in ("http", "https") and host in ("127.0.0.1", "localhost", "::1"):
+        return True
+    if scheme == "dsh-app" and host == "app" and parsed.port is None and not parsed.username and not parsed.password:
+        return True
+    return False
+
+
+class _ReplayReader:
+    """在首行探测后把已读字节无缝交回上游 StreamReader。"""
+
+    __slots__ = ("_inner", "_prefix")
+
+    def __init__(self, inner: asyncio.StreamReader, prefix: bytes) -> None:
+        self._inner = inner
+        self._prefix = prefix
+
+    async def readline(self) -> bytes:
+        if self._prefix:
+            idx = self._prefix.find(b"\n")
+            if idx >= 0:
+                line = self._prefix[: idx + 1]
+                self._prefix = self._prefix[idx + 1 :]
+                return line
+            head, self._prefix = self._prefix, b""
+            return head + await self._inner.readline()
+        return await self._inner.readline()
+
+    async def read(self, n: int = -1) -> bytes:
+        if self._prefix:
+            if n < 0:
+                head, self._prefix = self._prefix, b""
+                return head + await self._inner.read(n)
+            chunk = self._prefix[:n]
+            self._prefix = self._prefix[n:]
+            if len(chunk) < n:
+                chunk += await self._inner.read(n - len(chunk))
+            return chunk
+        return await self._inner.read(n)
+
+    async def readexactly(self, n: int) -> bytes:
+        if not self._prefix:
+            return await self._inner.readexactly(n)
+        if len(self._prefix) >= n:
+            chunk = self._prefix[:n]
+            self._prefix = self._prefix[n:]
+            return chunk
+        head, self._prefix = self._prefix, b""
+        return head + await self._inner.readexactly(n - len(head))
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
 class _CorsWriter:
     """代理 StreamWriter：给每条 HTTP 响应头补 CORS（含 keep-alive 复用连接），
     允许浏览器跨端口直连本进程的流与控制接口；其余调用原样转发。"""
@@ -1170,22 +1233,58 @@ class MirrorScreenStreamServer(ScreenStreamServer):
         """桌面端页面与 sidecar 同机不同端口，跨源读取会被上游的同源检查拦下。
 
         上游规则只放行 Origin 与 Host 完全相同的请求（防 DNS rebinding）。
-        这里额外放行回环来源，让 DSH 页面能直连视频流；其余来源、以及设置
-        密码时的凭据校验，全部沿用上游行为。
+        这里额外放行回环来源与 DSH Desktop 应用来源（dsh-app://app），让 DSH 页面
+        能直连视频流；其余来源、以及设置密码时的凭据校验，全部沿用上游行为。
         """
         origin = headers.get("origin")
-        if origin not in (None, "null"):
-            try:
-                host = (urllib.parse.urlsplit(origin).hostname or "").lower()
-            except ValueError:
-                host = ""
-            if host in ("127.0.0.1", "localhost", "::1"):
-                return super()._refuse_request({**headers, "origin": None})
+        if _is_allowed_origin(origin):
+            return super()._refuse_request({**headers, "origin": None})
         return super()._refuse_request(headers)
 
     async def _handle_http(self, reader, writer) -> None:
         _set_tcp_nodelay(writer.get_extra_info("socket"))
-        await super()._handle_http(reader, _CorsWriter(writer))
+        if not hasattr(reader, "readline"):
+            await super()._handle_http(reader, _CorsWriter(writer))
+            return
+        first_line = await reader.readline()
+        if not first_line:
+            writer.close()
+            return
+        if first_line.startswith(b"OPTIONS "):
+            headers: dict[str, str] = {}
+            while True:
+                line = await reader.readline()
+                if line in (b"\r\n", b""):
+                    break
+                try:
+                    name, _, value = line.decode("latin-1").partition(":")
+                    headers[name.strip().lower()] = value.strip()
+                except UnicodeDecodeError:
+                    pass
+            refusal = self._refuse_request(headers)
+            if refusal is not None:
+                writer.write(refusal)
+                await writer.drain()
+                writer.close()
+                return
+            extra = (
+                b"Access-Control-Allow-Private-Network: true\r\n"
+                if headers.get("access-control-request-private-network", "").lower() == "true"
+                else b""
+            )
+            writer.write(
+                b"HTTP/1.1 204 No Content\r\n"
+                b"Access-Control-Allow-Origin: *\r\n"
+                b"Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+                b"Access-Control-Allow-Headers: content-type\r\n"
+                + extra
+                + b"Content-Length: 0\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+            await writer.drain()
+            writer.close()
+            return
+        await super()._handle_http(_ReplayReader(reader, first_line), _CorsWriter(writer))
 
     async def _audio_rtcp_send_loop(self, transport) -> None:
         """发送音频 RTCP RR 保活：单次 UDP 失败不退出循环，避免 20s 后设备回收音频会话。"""

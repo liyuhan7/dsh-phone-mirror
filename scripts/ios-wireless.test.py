@@ -1036,6 +1036,57 @@ class WirelessTests(unittest.IsolatedAsyncioTestCase):
             server._scroll_end()
             self.assertEqual(server._hid_queue.get_nowait(), ("/key", b'{"scroll_end":true}'))
 
+    async def test_origin_check_and_options_preflight_allow_dsh_desktop_app(self):
+        server = bridge.MirrorScreenStreamServer.__new__(bridge.MirrorScreenStreamServer)
+        server._password = None
+        base_headers = {"host": "127.0.0.1:49152"}
+
+        self.assertIsNone(server._refuse_request({**base_headers, "origin": "http://127.0.0.1:62438"}))
+        self.assertIsNone(server._refuse_request({**base_headers, "origin": "dsh-app://app"}))
+        self.assertIsNotNone(server._refuse_request({**base_headers, "origin": "dsh-app://shell"}))
+        self.assertIsNotNone(server._refuse_request({**base_headers, "origin": "https://evil.example"}))
+
+        class FakeWriter:
+            def __init__(self):
+                self.data = bytearray()
+                self.closed = False
+
+            def get_extra_info(self, _name):
+                return None
+
+            def write(self, chunk: bytes):
+                self.data.extend(chunk)
+
+            async def drain(self):
+                pass
+
+            def close(self):
+                self.closed = True
+
+        async def run_options(origin: str, pna: bool = False) -> bytes:
+            reader = asyncio.StreamReader()
+            req = (
+                f"OPTIONS /stream.bin HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:49152\r\n"
+                f"Origin: {origin}\r\n"
+                + ("Access-Control-Request-Private-Network: true\r\n" if pna else "")
+                + "\r\n"
+            ).encode()
+            reader.feed_data(req)
+            reader.feed_eof()
+            writer = FakeWriter()
+            await server._handle_http(reader, writer)
+            self.assertTrue(writer.closed)
+            return bytes(writer.data)
+
+        ok_resp = await run_options("dsh-app://app", pna=True)
+        self.assertTrue(ok_resp.startswith(b"HTTP/1.1 204 No Content\r\n"))
+        self.assertIn(b"Access-Control-Allow-Origin: *\r\n", ok_resp)
+        self.assertIn(b"Access-Control-Allow-Private-Network: true\r\n", ok_resp)
+
+        denied_resp = await run_options("https://evil.example")
+        self.assertTrue(denied_resp.startswith(b"HTTP/1.1 403 Forbidden\r\n"))
+
 
 if __name__ == "__main__":
     unittest.main()
