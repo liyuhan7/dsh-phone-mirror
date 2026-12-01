@@ -80,7 +80,7 @@ Full iOS guide, keyboard usage, and troubleshooting: [docs/ios.md](docs/ios.md) 
 - **Toolbar**:
   - Android: Back, Home, Recents, Vol-, Vol+, Power, Rotate, Notifications, Fullscreen
   - iOS: Home, Recents, Vol-, Vol+, Power, Rotate, Notifications, Control Center, Fullscreen
-- **Audio & quality**: The speaker button toggles playback (disabled when audio or decoder is unavailable). Quality presets (720 / 1080 / 1600) apply to Android only; iOS always streams at native resolution.
+- **Audio & quality**: The speaker button toggles playback (disabled when audio or decoder is unavailable). Press "重建音频" to restart the audio stream without interrupting video if audio goes silent after switching apps. Quality presets (720 / 1080 / 1600) apply to Android only; iOS always streams at native resolution.
 - **Wireless controls**: Dropped iOS wireless sessions auto-reconnect within 90 seconds. "断开连接" stops wireless mirroring and removes the entry from the list while keeping pairing records.
 
 ## Configuration
