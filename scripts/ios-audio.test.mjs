@@ -227,3 +227,11 @@ test('wireless audio raises target floor/ceiling and remembers safe floor across
     engine.handle({ type: 'close' })
   }
 })
+
+test('audio-reset clears the worklet buffer without restarting the stream', () => {
+  const { engine, port } = harness()
+  engine.handle({ type: 'audio-port', port })
+  port.posted.length = 0
+  engine.handle({ type: 'audio-reset' })
+  assert.deepEqual(port.posted.map((m) => m.type), ['reset'])
+})

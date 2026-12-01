@@ -1087,6 +1087,60 @@ class WirelessTests(unittest.IsolatedAsyncioTestCase):
         denied_resp = await run_options("https://evil.example")
         self.assertTrue(denied_resp.startswith(b"HTTP/1.1 403 Forbidden\r\n"))
 
+    async def test_audio_restart_endpoint_restarts_audio_stream_and_enforces_origin(self):
+        server = bridge.MirrorScreenStreamServer.__new__(bridge.MirrorScreenStreamServer)
+        server._password = None
+        server._audio_lock = asyncio.Lock()
+        server._stop_audio_stream = AsyncMock()
+        server._ensure_audio_stream = AsyncMock()
+
+        class FakeWriter:
+            def __init__(self):
+                self.data = bytearray()
+                self.closed = False
+
+            def get_extra_info(self, _name):
+                return None
+
+            def write(self, chunk: bytes):
+                self.data.extend(chunk)
+
+            async def drain(self):
+                pass
+
+            def close(self):
+                self.closed = True
+
+        async def post_restart(origin: str | None = None) -> bytes:
+            reader = asyncio.StreamReader()
+            req = (
+                "POST /audio-restart HTTP/1.1\r\n"
+                "Host: 127.0.0.1:49152\r\n"
+                + (f"Origin: {origin}\r\n" if origin is not None else "")
+                + "Content-Length: 0\r\n\r\n"
+            ).encode()
+            reader.feed_data(req)
+            reader.feed_eof()
+            writer = FakeWriter()
+            await server._handle_http(reader, writer)
+            self.assertTrue(writer.closed)
+            return bytes(writer.data)
+
+        ok_resp = await post_restart("dsh-app://app")
+        self.assertTrue(ok_resp.startswith(b"HTTP/1.1 200 OK\r\n"))
+        self.assertIn(b'{"ok":true}', ok_resp)
+        self.assertEqual(server._stop_audio_stream.await_count, 1)
+        self.assertEqual(server._ensure_audio_stream.await_count, 1)
+
+        denied_resp = await post_restart("https://evil.example")
+        self.assertTrue(denied_resp.startswith(b"HTTP/1.1 403 Forbidden\r\n"))
+        self.assertEqual(server._ensure_audio_stream.await_count, 1)
+
+        server._ensure_audio_stream = AsyncMock(side_effect=RuntimeError("boom"))
+        err_resp = await post_restart()
+        self.assertTrue(err_resp.startswith(b"HTTP/1.1 503 Service Unavailable\r\n"))
+        self.assertIn(b'"ok": false', err_resp)
+
 
 if __name__ == "__main__":
     unittest.main()

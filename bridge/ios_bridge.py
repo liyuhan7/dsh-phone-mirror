@@ -1284,6 +1284,43 @@ class MirrorScreenStreamServer(ScreenStreamServer):
             await writer.drain()
             writer.close()
             return
+        if first_line.startswith(b"POST /audio-restart"):
+            headers = {}
+            while True:
+                line = await reader.readline()
+                if line in (b"\r\n", b""):
+                    break
+                try:
+                    name, _, value = line.decode("latin-1").partition(":")
+                    headers[name.strip().lower()] = value.strip()
+                except UnicodeDecodeError:
+                    pass
+            refusal = self._refuse_request(headers)
+            if refusal is not None:
+                writer.write(refusal)
+                await writer.drain()
+                writer.close()
+                return
+            await self._read_body(reader, headers)
+            try:
+                await asyncio.wait_for(self._restart_audio_stream(), timeout=8.0)
+                status = b"200 OK"
+                resp_body = b'{"ok":true}'
+            except Exception as exc:
+                logging.warning("manual audio stream restart failed: %s", exc)
+                status = b"503 Service Unavailable"
+                resp_body = json.dumps({"ok": False, "error": str(exc) or type(exc).__name__}).encode()
+            writer.write(
+                b"HTTP/1.1 " + status + b"\r\n"
+                b"Access-Control-Allow-Origin: *\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Cache-Control: no-store\r\n"
+                b"Content-Length: " + str(len(resp_body)).encode() + b"\r\n"
+                b"Connection: close\r\n\r\n" + resp_body
+            )
+            await writer.drain()
+            writer.close()
+            return
         await super()._handle_http(_ReplayReader(reader, first_line), _CorsWriter(writer))
 
     async def _audio_rtcp_send_loop(self, transport) -> None:
@@ -1296,6 +1333,12 @@ class MirrorScreenStreamServer(ScreenStreamServer):
                 await transport.sendto(self._build_audio_rtcp_rr(), *self._audio_rtcp_dest)
             except OSError as exc:
                 logging.debug("audio RTCP send failed (%s); keeping loop alive", exc)
+
+    async def _restart_audio_stream(self) -> None:
+        """手动重建设备侧音频流：不中断视频流，也不断开现有 /audio.bin 订阅连接。"""
+        async with self._audio_lock:
+            await self._stop_audio_stream()
+        await self._ensure_audio_stream()
 
     async def _audio_udp_recv(self, transport) -> None:
         try:
