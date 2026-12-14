@@ -1,6 +1,6 @@
 {
   "name": "dsh-phone-mirror",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "用 agent 干活时把安卓设备与 iPhone 投到 DSH 右侧栏并反控，刷视频、回消息不用拿手机：scrcpy + WebCodecs + CoreDevice",
   "type": "module",
   "license": "MIT",
@@ -54,7 +54,7 @@
   ],
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0"
+    "dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0"
   },
   "scripts": {
     "build": "node scripts/build-client.mjs",
@@ -67,7 +67,7 @@
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0"
+      "dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"

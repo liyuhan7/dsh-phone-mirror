@@ -26,7 +26,7 @@ Two independent device paths:
 
 | Item | Requirement |
 | --- | --- |
-| DSH | `>= 0.2.0-rc.1 < 0.3.0` |
+| DSH | `>= 0.2.0-rc.1 < 0.4.0` |
 | Node.js | 20+ (only for initial tool fetch or local builds) |
 | Host OS | Windows is the primary tested platform; macOS / Linux fetch matching `platform-tools`, and iOS requires a working `usbmuxd` |
 | Android device | USB debugging enabled and authorized; Android 11+ for audio forwarding |
