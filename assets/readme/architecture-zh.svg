@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="440" viewBox="0 0 1200 440" role="img" aria-labelledby="title desc">
+  <title id="title">dsh-phone-mirror 双平台独立链路架构图</title>
+  <desc id="desc">展示安卓（scrcpy 5.0.1 与 ADB 隧道，支持自动降级截图）和 iPhone / iPad（CoreDevice DisplayService 与本地 Python sidecar 直连）两条独立链路如何汇入 DSH 右侧栏的 Worker 解码、AudioWorklet 音频播放与键鼠反控。</desc>
+
+  <defs>
+    <marker id="arrow-android" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 Z" fill="#16A34A"/>
+    </marker>
+    <marker id="arrow-ios" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 Z" fill="#4B6FF4"/>
+    </marker>
+  </defs>
+
+  <!-- Outer canvas -->
+  <rect x="1" y="1" width="1198" height="438" rx="24" fill="#F7F9FC" stroke="#D9E2EC" stroke-width="2"/>
+
+  <!-- Header -->
+  <g id="header" transform="translate(48 44)">
+    <text x="0" y="10" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="26" font-weight="800" fill="#0F172A">两条独立设备链路</text>
+    <text x="0" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="400" fill="#475569">音视频解码运行在 Worker 线程，不阻塞 DSH 主线程对话渲染</text>
+  </g>
+  <line x1="48" y1="104" x2="1152" y2="104" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Row 1: Android pipeline -->
+  <g id="android-pipeline">
+    <!-- Device card -->
+    <rect x="48" y="128" width="222" height="122" rx="14" fill="#FFFFFF" stroke="#86EFAC" stroke-width="2"/>
+    <rect x="66" y="144" width="96" height="26" rx="13" fill="#DCFCE7"/>
+    <text x="114" y="162" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16" font-weight="700" fill="#15803D">Android</text>
+    <text x="66" y="200" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="21" font-weight="700" fill="#0F172A">安卓手机 / 平板</text>
+    <text x="66" y="228" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" fill="#475569">USB / ADB 无线</text>
+
+    <!-- Connector 1 -> 2 -->
+    <line x1="274" y1="189" x2="438" y2="189" stroke="#16A34A" stroke-width="2.5" marker-end="url(#arrow-android)"/>
+    <text x="358" y="174" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="700" fill="#15803D">scrcpy 5.0.1</text>
+    <text x="358" y="215" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#475569">H.264 + Opus</text>
+
+    <!-- Transport card -->
+    <rect x="446" y="128" width="262" height="122" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+    <text x="466" y="166" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700" fill="#0F172A">ADB 隧道与降级</text>
+    <text x="466" y="198" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" fill="#475569">启动失败切 screencap</text>
+    <text x="466" y="226" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" fill="#475569">3 档画质 · Android 11+ 音频</text>
+
+    <!-- Connector 2 -> 3 -->
+    <line x1="712" y1="189" x2="804" y2="189" stroke="#16A34A" stroke-width="2.5" marker-end="url(#arrow-android)"/>
+    <text x="760" y="174" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="17" font-weight="600" fill="#15803D">媒体流</text>
+  </g>
+
+  <!-- Row 2: iOS pipeline -->
+  <g id="ios-pipeline">
+    <!-- Device card -->
+    <rect x="48" y="278" width="222" height="126" rx="14" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="2"/>
+    <rect x="66" y="294" width="96" height="26" rx="13" fill="#EEF2FF"/>
+    <text x="114" y="312" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16" font-weight="700" fill="#3B5BDB">iOS 27+</text>
+    <text x="66" y="350" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="21" font-weight="700" fill="#0F172A">iPhone / iPad</text>
+    <text x="66" y="378" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" fill="#475569">免越狱 · 免装 App</text>
+
+    <!-- Connector 1 -> 2 -->
+    <line x1="274" y1="341" x2="438" y2="341" stroke="#4B6FF4" stroke-width="2.5" marker-end="url(#arrow-ios)"/>
+    <text x="358" y="326" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="700" fill="#3B5BDB">CoreDevice</text>
+    <text x="358" y="367" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#475569">HEVC + AAC-ELD</text>
+
+    <!-- Sidecar card -->
+    <rect x="446" y="278" width="262" height="126" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+    <text x="466" y="316" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700" fill="#0F172A">本地 Python Sidecar</text>
+    <text x="466" y="348" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" fill="#475569">音视频、触控与 HID 直连</text>
+    <text x="466" y="376" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" fill="#475569">UDP 旁路 · 隔离系统代理</text>
+
+    <!-- Connector 2 -> 3 -->
+    <line x1="712" y1="341" x2="804" y2="341" stroke="#4B6FF4" stroke-width="2.5" marker-end="url(#arrow-ios)"/>
+    <text x="760" y="326" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="17" font-weight="600" fill="#3B5BDB">本地直连</text>
+  </g>
+
+  <!-- Right Column: Shared DSH Sidebar Panel -->
+  <g id="sidebar-panel">
+    <rect x="814" y="128" width="338" height="276" rx="16" fill="#0C1018"/>
+    <circle cx="840" cy="158" r="5" fill="#60A5FA"/>
+    <text x="854" y="165" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700" fill="#F8FAFC">DSH 侧边栏「手机」页签</text>
+
+    <!-- Block 1: Video -->
+    <rect x="834" y="182" width="298" height="62" rx="10" fill="#161E2E" stroke="#27324A" stroke-width="1.2"/>
+    <text x="850" y="208" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="700" fill="#E2E8F0">Worker 视频解码与呈现</text>
+    <text x="850" y="232" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#94A3B8">WebCodecs · VideoTrack</text>
+
+    <!-- Block 2: Audio -->
+    <rect x="834" y="254" width="298" height="62" rx="10" fill="#161E2E" stroke="#27324A" stroke-width="1.2"/>
+    <text x="850" y="280" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="700" fill="#E2E8F0">AudioWorklet 同步声音</text>
+    <text x="850" y="304" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" fill="#94A3B8">48 kHz 立体声 · 无线抗抖缓冲</text>
+
+    <!-- Block 3: Control & Session -->
+    <rect x="834" y="326" width="298" height="62" rx="10" fill="#161E2E" stroke="#27324A" stroke-width="1.2"/>
+    <text x="850" y="352" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="700" fill="#E2E8F0">键鼠反控与会话共享</text>
+    <text x="850" y="376" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" fill="#94A3B8">切对话不断连 · 隐藏暂停传输</text>
+  </g>
+</svg>
