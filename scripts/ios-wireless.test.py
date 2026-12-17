@@ -938,6 +938,129 @@ class WirelessTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 bridge._UDP_BYPASS.pop(41234, None)
 
+    def keyboard_server(self):
+        server = object.__new__(bridge.MirrorScreenStreamServer)
+        server._hid_lock = asyncio.Lock()
+        server._rsd = object()
+        server._kb_service_id = 42
+        server._kb_uhs = SimpleNamespace(send_keyboard=AsyncMock(), close=AsyncMock())
+        server._uhs = SimpleNamespace(close=AsyncMock())
+        server._warm_keyboard_link = AsyncMock()
+        return server
+
+    @staticmethod
+    def pose(pitch, roll=0, yaw=0, symbol="rad"):
+        return {
+            k: {"value": v, "unit": {"symbol": symbol}}
+            for k, v in zip(("pitch", "roll", "yaw"), (pitch, roll, yaw))
+        }
+
+    def test_two_physical_pickups_while_display_stays_portrait(self):
+        detector = bridge.PickupDetector()
+        samples = [
+            (0.01, 0.02), (0.06, -0.16), (0.92, 0.06), (0.62, -0.07),
+            (1.14, 0.34), (0.4, 0.02), (-0.04, -0.1), (0.08, 0.26),
+            (0.64, 0.22), (0.93, -0.05),
+        ]
+        self.assertEqual([i for i, args in enumerate(samples) if detector.update(self.pose(*args))], [2, 8])
+
+    def test_held_at_start_yaw_and_noise_do_not_release_keyboard(self):
+        detector = bridge.PickupDetector()
+        for sample in (
+            self.pose(1.1), self.pose(0.8), self.pose(0), self.pose(0, 0.05, 2.2),
+            self.pose(0.25), self.pose(0.32), {}, None, self.pose(float("nan")),
+        ):
+            self.assertFalse(detector.update(sample))
+        self.assertTrue(detector.update(self.pose(0, 35, symbol="°")))
+        self.assertFalse(detector.update(self.pose(0, 42, symbol="°")))
+
+    async def test_no_keyboard_recreation_on_late_key_up(self):
+        server = self.keyboard_server()
+        server._kb_service_id = None
+        server._ensure_keyboard = AsyncMock()
+        self.assertEqual((await server._handle_key(b'{"usages":[]}'))[0], 200)
+        server._ensure_keyboard.assert_not_awaited()
+
+    async def test_keyboard_releases_after_report_without_closing_touch(self):
+        server = self.keyboard_server()
+        keyboard = server._kb_uhs
+        waiting = asyncio.Event()
+        proceed = asyncio.Event()
+
+        async def report(sid, usages):
+            if usages:
+                waiting.set()
+                await proceed.wait()
+
+        keyboard.send_keyboard.side_effect = report
+        server._start_orientation_watch = lambda: None
+        typing = asyncio.create_task(server._handle_key(b'{"tap":[4]}'))
+        await asyncio.wait_for(waiting.wait(), 1)
+        release = asyncio.create_task(server._release_after_input())
+        await asyncio.sleep(0)
+        keyboard.close.assert_not_called()
+        proceed.set()
+        await asyncio.gather(typing, release)
+        self.assertEqual(keyboard.send_keyboard.await_args_list[-1].args, (42, []))
+        keyboard.close.assert_awaited_once()
+        self.assertIsNone(server._kb_service_id)
+        server._uhs.close.assert_not_called()
+
+    async def test_orientation_reconnect_preserves_baseline_and_releases_keyboard(self):
+        server = self.keyboard_server()
+        closed = asyncio.Event()
+        server._kb_uhs.close.side_effect = lambda: closed.set()
+        attempts = []
+
+        async def updates(**options):
+            attempts.append(True)
+            if len(attempts) == 1:
+                yield self.pose(0.01, 0.02)
+                raise OSError("stream interrupted")
+            yield self.pose(0.65, 0.02)
+            await asyncio.Event().wait()
+
+        with patch.object(bridge, "DeviceInfoService") as device_info:
+            device_info.return_value.__aenter__.return_value = SimpleNamespace(
+                get_motion_capabilities=AsyncMock(return_value={"spatialOrientation": True}),
+                spatial_orientation_updates=updates,
+            )
+            server._start_orientation_watch()
+            task = server._motion_task
+            try:
+                server._start_orientation_watch()
+                self.assertIs(task, server._motion_task)
+                await asyncio.wait_for(closed.wait(), 3)
+                self.assertEqual(len(attempts), 2)
+                self.assertIsNone(server._kb_service_id)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def test_orientation_falls_back_to_display_info_when_spatial_unsupported(self):
+        server = self.keyboard_server()
+        closed = asyncio.Event()
+        server._kb_uhs.close.side_effect = lambda: closed.set()
+
+        async def display_updates():
+            yield {"orientation": {"currentDeviceOrientation": "faceUp", "currentDeviceNonFlatOrientation": "portrait"}}
+            yield {"orientation": {"currentDeviceOrientation": "portrait", "currentDeviceNonFlatOrientation": "portrait"}}
+
+        with patch.object(bridge, "DeviceInfoService") as device_info:
+            device_info.return_value.__aenter__.return_value = SimpleNamespace(
+                get_motion_capabilities=AsyncMock(return_value={"spatialOrientation": False}),
+                spatial_orientation_updates=AsyncMock(),
+                display_info_updates=display_updates,
+            )
+            server._start_orientation_watch()
+            task = server._motion_task
+            try:
+                await asyncio.wait_for(closed.wait(), 3)
+                self.assertIsNone(server._kb_service_id)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
     async def test_handle_key_atomic_tap_taps_and_cleanup(self):
         import json
 

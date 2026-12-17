@@ -20,6 +20,7 @@ import contextlib
 import ipaddress
 import json
 import logging
+import math
 import os
 import plistlib
 import shutil
@@ -1082,6 +1083,43 @@ def _touch_op(body: bytes) -> str:
         return ""
 
 
+class PickupDetector:
+    """检测从屏幕朝上平放到拿起倾斜的变化，忽略绕竖直轴的旋转。"""
+
+    def __init__(self):
+        self.flat = False
+
+    @staticmethod
+    def _radians(measurement):
+        if not isinstance(measurement, dict):
+            return None
+        value = measurement.get("value")
+        unit = measurement.get("unit")
+        if not isinstance(value, (float, int)) or not math.isfinite(value) or not isinstance(unit, dict):
+            return None
+        if unit.get("symbol") == "rad":
+            return value
+        if unit.get("symbol") in ("°", "deg"):
+            return math.radians(value)
+        return None
+
+    def update(self, sample):
+        if not isinstance(sample, dict):
+            return False
+        pitch = self._radians(sample.get("pitch"))
+        roll = self._radians(sample.get("roll"))
+        if pitch is None or roll is None:
+            return False
+        # 屏幕法向量在竖直方向的投影，与 yaw 无关。双阈值避免在边界反复触发。
+        vertical = math.cos(pitch) * math.cos(roll)
+        if vertical >= math.cos(math.radians(12)):
+            self.flat = True
+        elif self.flat and vertical <= math.cos(math.radians(28)):
+            self.flat = False
+            return True
+        return False
+
+
 class MirrorScreenStreamServer(ScreenStreamServer):
     _scroll_active = False
     _touch_down = False
@@ -1360,8 +1398,7 @@ class MirrorScreenStreamServer(ScreenStreamServer):
         用电脑键盘的数字/空格/回车选字；软键盘由外接键盘规则收起。
         注册在独立连接上，注销时只关这一条。
         """
-        if self._motion_task is None or self._motion_task.done():
-            self._motion_task = asyncio.create_task(self._watch_orientation())
+        self._start_orientation_watch()
         if self._kb_service_id is not None:
             return
         async with self._hid_lock:
@@ -1543,21 +1580,65 @@ class MirrorScreenStreamServer(ScreenStreamServer):
             except Exception:
                 logging.debug("scroll end failed", exc_info=True)
 
-    async def _watch_orientation(self) -> None:
-        """跟随 displayinfoupdates 推送，手机朝向变化时把键盘交还给手机输入法。
+    def _start_orientation_watch(self) -> None:
+        if self._motion_task is None or self._motion_task.done():
+            self._motion_task = asyncio.create_task(self._watch_orientation())
 
-        只对朝向变化生效：拿起、转方向、在桌面上转身都会触发，纯平移不会。
-        """
-        try:
-            async with DeviceInfoService(self._rsd) as service:
-                async for element in service.display_info_updates():
-                    orientation = (element or {}).get("orientation")
-                    if isinstance(orientation, dict) and self._on_orientation(orientation):
-                        await self._detach_keyboard()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logging.debug("orientation watcher stopped", exc_info=True)
+    async def _watch_orientation(self) -> None:
+        """优先用 CoreDevice 空间姿态流识别真实拿起，不支持时回退到 displayinfoupdates。"""
+        detector = PickupDetector()
+        while True:
+            try:
+                async with DeviceInfoService(self._rsd) as service:
+                    has_spatial = (
+                        hasattr(service, "get_motion_capabilities")
+                        and hasattr(service, "spatial_orientation_updates")
+                    )
+                    use_spatial = False
+                    if has_spatial:
+                        try:
+                            capabilities = await service.get_motion_capabilities()
+                            use_spatial = bool(
+                                isinstance(capabilities, dict) and capabilities.get("spatialOrientation")
+                            )
+                        except (OSError, asyncio.TimeoutError, ConnectionError):
+                            raise
+                        except Exception:
+                            logging.debug("motion capabilities unavailable, falling back", exc_info=True)
+                            use_spatial = False
+                    if use_spatial:
+                        async for sample in service.spatial_orientation_updates(
+                            change_threshold=3.0, update_interval=0.1
+                        ):
+                            if detector.update(sample):
+                                await self._release_after_input()
+                                return
+                    else:
+                        self._orientation = None
+                        async for element in service.display_info_updates():
+                            orientation = (element or {}).get("orientation")
+                            if isinstance(orientation, dict) and self._on_orientation(orientation):
+                                await self._release_after_input()
+                                return
+                        return
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.debug("spatial orientation stream interrupted", exc_info=True)
+            # 仅重连中断的订阅；等待本身不会触发键盘切换。
+            await asyncio.sleep(1)
+
+    def _input_lock(self) -> asyncio.Lock:
+        # 保证一次组合键及其松键报告都在交还前发完。
+        if not hasattr(self, "_keyboard_input_lock"):
+            self._keyboard_input_lock = asyncio.Lock()
+        return self._keyboard_input_lock
+
+    async def _release_after_input(self) -> None:
+        async with self._input_lock():
+            await self._detach_keyboard()
+            if self._motion_task is asyncio.current_task():
+                self._motion_task = None
 
     def _on_orientation(self, orientation: dict[str, Any]) -> bool:
         """记录朝向；返回 True 表示朝向变了（手机被拿起或转动过）。"""
@@ -1577,8 +1658,9 @@ class MirrorScreenStreamServer(ScreenStreamServer):
         self._touch_down_at = 0.0
         self._hid_ok_at = 0.0
         if self._motion_task is not None:
-            self._motion_task.cancel()
-            self._motion_task = None
+            task, self._motion_task = self._motion_task, None
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
         if self._scroll_end_handle is not None:
             self._scroll_end_handle.cancel()
             self._scroll_end_handle = None
@@ -1652,6 +1734,7 @@ class MirrorScreenStreamServer(ScreenStreamServer):
                 await asyncio.sleep(0.12)
             return 200, b"ok"
         # 普通按键：支持单次原子按压（tap / taps）与原始状态快照（usages）。
+        usages = []
         taps = data.get("taps")
         tap = data.get("tap")
         try:
@@ -1664,6 +1747,10 @@ class MirrorScreenStreamServer(ScreenStreamServer):
                 usages = [int(value) for value in data.get("usages", [])]
         except (TypeError, ValueError) as exc:
             return 400, f"invalid key request: {exc}".encode()
+        async with self._input_lock():
+            return await self._send_input(parsed_taps, usages)
+
+    async def _send_input(self, parsed_taps, usages) -> tuple[int, bytes]:
         try:
             if parsed_taps is not None:
                 for index, item in enumerate(parsed_taps):
@@ -1672,7 +1759,7 @@ class MirrorScreenStreamServer(ScreenStreamServer):
                     await self._send_keyboard_tap(item)
                     if index < len(parsed_taps) - 1:
                         await asyncio.sleep(0.006)
-            else:
+            elif usages or self._kb_service_id is not None:
                 await self._send_keyboard_report(usages)
         except Exception:
             logging.warning("keyboard send failed", exc_info=True)

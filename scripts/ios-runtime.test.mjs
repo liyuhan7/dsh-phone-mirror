@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import {
+  PYTHON_PROBE,
   runtimeCacheDir,
   runtimeCandidates,
   runtimeManifest,
@@ -52,9 +53,11 @@ test('runtime cache lives under DSH_HOME and follows the manifest version', () =
 test('runtime manifest points at the Windows x64 release asset', () => {
   const manifest = runtimeManifest()
   assert.ok(manifest, 'runtime-manifest.json should be readable')
+  assert.equal(manifest.runtimeVersion, 2)
   const entry = manifest.platforms?.['win32-x64']
   assert.ok(entry, 'manifest should describe win32-x64')
-  assert.match(entry.url, /\/releases\/download\/ios-runtime-v\d+\//)
+  assert.match(entry.url, /\/releases\/download\/ios-runtime-v2\//)
   assert.equal(entry.file, 'dsh-phone-mirror-ios-runtime-win32-x64.zip')
   assert.equal(typeof entry.sha256, 'string')
+  assert.match(PYTHON_PROBE, /spatial_orientation_updates/)
 })

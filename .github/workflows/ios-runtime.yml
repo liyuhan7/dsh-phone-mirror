@@ -6,7 +6,7 @@ on:
       version:
         description: 运行时 npm 版本（同时决定 ios-runtime-vN 标签）
         required: true
-        default: 1.0.0
+        default: 2.0.0
 
 permissions:
   contents: read

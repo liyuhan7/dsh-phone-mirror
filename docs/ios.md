@@ -54,7 +54,7 @@
 - **中文输入**：把电脑输入法切到英文后直接敲拼音，由手机输入法组字并在手机屏幕显示候选条，用数字、空格或回车选字上屏（手机需切换到简体拼音等中文键盘）。
 - **英文与符号**：按外接键盘逐键转发，手机软键盘不会弹出。
 - **快捷键**：`Esc` 转发给手机；`Ctrl+空格` 触发语言切换。
-- **归还软键盘**：拿起或改变手机朝向时自动注销虚拟键盘、交还手机软键盘，点回画面即可重新接管。
+- **归还软键盘**：通过 CoreDevice 空间姿态流识别到手机被拿起时自动注销虚拟键盘、交还手机软键盘（不支持空间姿态流的设备自动回退到朝向变化检测），继续用电脑打字即可重新接管。
 
 ## 工具栏
 
@@ -107,8 +107,8 @@ Windows 未安装 Apple Devices / iTunes，或 `Apple Mobile Device Service` 未
 确认手机已解锁并信任本电脑；USB 连接后重新打开页签刷新。若设备管理器中该接口被其他驱动占用，切回 Apple USB 驱动。
 
 **长时间停在「正在连接…」**
-首次连接可能正在下载约 100 MB 运行时（已安装 npm 平台包时不下载），完成后缓存在 `~/.dsh/phone-mirror-ios-runtime/1`。若 GitHub 下载受阻，可按顺序尝试：
-1. 手动下载 Release 中的 `dsh-phone-mirror-ios-runtime-win32-x64.zip`，解压到 `%USERPROFILE%\.dsh\phone-mirror-ios-runtime\1\`，确认存在 `python\python.exe`。
+首次连接可能正在下载约 100 MB 运行时（已安装 npm 平台包时不下载），完成后缓存在 `~/.dsh/phone-mirror-ios-runtime/2`。若 GitHub 下载受阻，可按顺序尝试：
+1. 手动下载 Release 中的 `dsh-phone-mirror-ios-runtime-win32-x64.zip`，解压到 `%USERPROFILE%\.dsh\phone-mirror-ios-runtime\2\`，确认存在 `python\python.exe`。
 2. 已有可用环境时，通过环境变量 `DSH_PHONE_MIRROR_IOS_PYTHON` 指向其 `python.exe`。
 3. 安装本机 Python 3.11+ 后重试，插件将在 `~/.dsh/phone-mirror-ios-venv` 自动安装依赖。
 
@@ -140,7 +140,7 @@ npm run build:ios-runtime -- --python C:/Python311/python.exe --force
 脚本会拉取嵌入式 Python、安装 `bridge/requirements.txt` 依赖、清理缓存并做冒烟测试，输出：
 
 - `dist/ios-runtime/dsh-phone-mirror-ios-runtime-win32-x64/`（可直接 `npm publish`）
-- 同名 zip 压缩包（用于 `ios-runtime-v1` Release）
+- 同名 zip 压缩包（用于 `ios-runtime-v2` Release）
 - 更新后的 `bridge/runtime-manifest.json`（下载地址与 sha256）
 
 也可在 GitHub Actions 手动运行 **iOS runtime** 工作流生成上述产物。发布时需先发布运行时平台包与 Release，再发布主包；变更 Python 版本或依赖时递增 `runtimeVersion` 以避免命中旧缓存。

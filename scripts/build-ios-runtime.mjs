@@ -42,7 +42,7 @@ const REQUIREMENTS = join(pluginRoot, 'bridge', 'requirements.txt')
 const BUILD_CACHE = join(pluginRoot, '.tmp', 'ios-runtime-build')
 
 function parseArgs(argv) {
-  const out = { python: 'python', version: '1.0.0', out: join(pluginRoot, 'dist', 'ios-runtime'), repo: DEFAULT_REPO, pypi: DEFAULT_PYPI, force: false }
+  const out = { python: 'python', version: '2.0.0', out: join(pluginRoot, 'dist', 'ios-runtime'), repo: DEFAULT_REPO, pypi: DEFAULT_PYPI, force: false }
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]
     if (arg === '--force') { out.force = true; continue }
@@ -152,7 +152,7 @@ async function main() {
   console.log('[3/6] 冒烟测试')
   const probe = await runFile(runtimePython, [
     '-c',
-    'import av, pymobiledevice3, sys; print(sys.version.split()[0], av.__version__)'
+    'import av, importlib.metadata, pymobiledevice3, sys; from pymobiledevice3.remote.core_device.device_info import DeviceInfoService; assert hasattr(DeviceInfoService, "spatial_orientation_updates"); print(sys.version.split()[0], importlib.metadata.version("pymobiledevice3"), av.__version__)'
   ], { timeout: 120000, windowsHide: true })
   console.log(`      python ${probe.stdout.trim()}`)
 
