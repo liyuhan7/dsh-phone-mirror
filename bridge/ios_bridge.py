@@ -1367,8 +1367,14 @@ class MirrorScreenStreamServer(ScreenStreamServer):
             await asyncio.sleep(1.0)
             if self._audio_sock is not transport or self._audio_rtcp_dest is None:
                 continue
+            packet = (
+                pmd_screen_stream.rtcp_receiver_report(
+                    self._audio_local_ssrc, self._audio_remote_ssrc, self._audio_rtp_highest_seq
+                )
+                + pmd_screen_stream.rtcp_sdes(self._audio_local_ssrc)
+            )
             try:
-                await transport.sendto(self._build_audio_rtcp_rr(), *self._audio_rtcp_dest)
+                await transport.sendto(packet, *self._audio_rtcp_dest)
             except OSError as exc:
                 logging.debug("audio RTCP send failed (%s); keeping loop alive", exc)
 
