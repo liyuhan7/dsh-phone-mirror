@@ -1061,6 +1061,32 @@ class WirelessTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
+    async def test_pinned_endpoints_parses_comma_separated_candidates_and_remembers_winner(self):
+        self.assertEqual(
+            bridge._pinned_endpoints("192.168.137.181, 10.4.120.141:49153, 192.168.137.181"),
+            [("192.168.137.181", 49152), ("10.4.120.141", 49153)],
+        )
+        rsd = SimpleNamespace(udid="paired-phone")
+        tunnel = SimpleNamespace()
+        tried = []
+        emitted = []
+
+        async def attempt(udid, host, port, timeout, autopair=False, adopt_record=False):
+            tried.append((host, port))
+            if host == "192.168.137.181":
+                raise OSError("RemotePairing 配对验证失败（192.168.137.181:49152）：mismatch")
+            return rsd, tunnel
+
+        with (
+            patch.object(bridge.pmd_pair_records, "get_local_pairing_record", return_value={bridge.tunnel_service.PEER_ALT_IRK_KEY: b"x" * 16}),
+            patch.object(bridge, "_attempt_remote_endpoint", side_effect=attempt),
+            patch.object(bridge, "_emit", side_effect=emitted.append),
+        ):
+            result = await bridge._open_remote_tunnel("paired-phone", "192.168.137.181,192.168.137.182")
+        self.assertEqual(result, (rsd, tunnel))
+        self.assertEqual(tried, [("192.168.137.181", 49152), ("192.168.137.182", 49152)])
+        self.assertEqual(emitted, [{"type": "wireless-address", "udid": "paired-phone", "host": "192.168.137.182", "port": 49152}])
+
     async def test_handle_key_atomic_tap_taps_and_cleanup(self):
         import json
 

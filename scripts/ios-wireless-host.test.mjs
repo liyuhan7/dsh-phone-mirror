@@ -9,7 +9,7 @@ const pluginRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const storePath = join(pluginRoot, '.tmp', 'ios-wireless-hosts.json')
 const backup = existsSync(storePath) ? readFileSync(storePath, 'utf8') : null
 
-const { learnedWirelessHost, saveLearnedWirelessHost, sidecarEnv } = await import('../lib/providers/ios/session.js')
+const { isHotspotAddress, learnedWirelessHost, learnedWirelessHosts, saveLearnedWirelessHost, sidecarEnv } = await import('../lib/providers/ios/session.js')
 
 test('sidecarEnv strips proxy variables and forces loopback NO_PROXY', () => {
   const prev = {
@@ -33,6 +33,35 @@ test('sidecarEnv strips proxy variables and forces loopback NO_PROXY', () => {
     for (const [k, v] of Object.entries(prev)) {
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
+    }
+  }
+})
+
+test('learned wireless hosts keep at most one LAN slot and one hotspot slot per device', () => {
+  try {
+    const udid = 'TEST-0000-SLOTS'
+    assert.equal(isHotspotAddress('192.168.137.181'), true)
+    assert.equal(isHotspotAddress('172.20.10.1'), true)
+    assert.equal(isHotspotAddress('10.4.38.0'), false)
+    saveLearnedWirelessHost(udid, '10.4.6.247')
+    assert.deepEqual(learnedWirelessHosts(udid), ['10.4.6.247'])
+    // 同为校园网/局域网地址：覆盖旧局域网地址，只留 1 个。
+    saveLearnedWirelessHost(udid, '10.4.38.0')
+    assert.deepEqual(learnedWirelessHosts(udid), ['10.4.38.0'])
+    // 切到电脑热点：保留校园网地址，同时记住 1 个热点地址（最近成功的排前面）。
+    saveLearnedWirelessHost(udid, '192.168.137.181')
+    assert.deepEqual(learnedWirelessHosts(udid), ['192.168.137.181', '10.4.38.0'])
+    // 换成手机个人热点：覆盖旧热点地址，依然只留 1 个热点 + 1 个校园网。
+    saveLearnedWirelessHost(udid, '172.20.10.1')
+    assert.deepEqual(learnedWirelessHosts(udid), ['172.20.10.1', '10.4.38.0'])
+    // 切回校园网新 IP：覆盖旧校园网地址，保留热点地址。
+    saveLearnedWirelessHost(udid, '10.4.120.141')
+    assert.deepEqual(learnedWirelessHosts(udid), ['10.4.120.141', '172.20.10.1'])
+  } finally {
+    if (backup === null) {
+      rmSync(storePath, { force: true })
+    } else {
+      writeFileSync(storePath, backup, 'utf8')
     }
   }
 })

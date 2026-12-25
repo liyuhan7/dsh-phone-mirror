@@ -298,14 +298,19 @@ MANUAL_UDID = "manual"
 
 
 def _pinned_endpoints(address: str) -> list[tuple[str, int]]:
-    """把配置里的无线地址解析成 endpoint，允许 ``192.168.1.5`` 或 ``192.168.1.5:49152``。"""
-    address = address.strip()
-    if not address:
-        return []
-    host, _, port = address.rpartition(":")
-    if host and port.isdigit():
-        return [(host, int(port))]
-    return [(address, _REMOTE_PAIRING_PORT)]
+    """把配置里的无线地址解析成 endpoint 列表，支持逗号分隔多个 ``IP`` 或 ``IP:port``。"""
+    endpoints: list[tuple[str, int]] = []
+    seen: set[tuple[str, int]] = set()
+    for raw in address.split(","):
+        item = raw.strip()
+        if not item:
+            continue
+        host, _, port = item.rpartition(":")
+        endpoint = (host, int(port)) if host and port.isdigit() else (item, _REMOTE_PAIRING_PORT)
+        if endpoint not in seen:
+            seen.add(endpoint)
+            endpoints.append(endpoint)
+    return endpoints
 
 
 
@@ -605,6 +610,13 @@ async def _open_remote_tunnel(udid: str, pinned_address: str = "", *, explicit_h
     attempted: list[str] = []
     failures: dict[str, str] = {}
     answers = 0
+    def _remember(result, host: str, port: int):
+        rsd, _ = result
+        target_udid = getattr(rsd, "udid", "") or udid
+        if target_udid and target_udid != MANUAL_UDID and host:
+            _emit({"type": "wireless-address", "udid": target_udid, "host": host, "port": port})
+        return result
+
     try:
         for host, port in _pinned_endpoints(pinned_address):
             remaining = deadline - loop.time()
@@ -620,8 +632,12 @@ async def _open_remote_tunnel(udid: str, pinned_address: str = "", *, explicit_h
                     if remaining <= 0:
                         break
                     try:
-                        return await _attempt_remote_endpoint(
-                            candidate, host, port, min(6.0, remaining), adopt_record=True,
+                        return _remember(
+                            await _attempt_remote_endpoint(
+                                candidate, host, port, min(6.0, remaining), adopt_record=True,
+                            ),
+                            host,
+                            port,
                         )
                     except OSError as exc:
                         if str(exc).startswith("TCP 建连失败"):
@@ -632,8 +648,12 @@ async def _open_remote_tunnel(udid: str, pinned_address: str = "", *, explicit_h
             # 首次无线配对要等用户在手机上点「信任」，给足等待时间。
             budget = 45.0 if can_pair else min(6.0, remaining)
             try:
-                return await _attempt_remote_endpoint(
-                    udid, host, port, budget, autopair=can_pair,
+                return _remember(
+                    await _attempt_remote_endpoint(
+                        udid, host, port, budget, autopair=can_pair,
+                    ),
+                    host,
+                    port,
                 )
             except OSError as exc:
                 failures[f"{host}:{port}"] = str(exc)
@@ -655,7 +675,11 @@ async def _open_remote_tunnel(udid: str, pinned_address: str = "", *, explicit_h
                 if endpoint not in attempted:
                     attempted.append(endpoint)
                 try:
-                    return await _attempt_remote_endpoint(udid, host, port, min(6.0, remaining))
+                    return _remember(
+                        await _attempt_remote_endpoint(udid, host, port, min(6.0, remaining)),
+                        host,
+                        port,
+                    )
                 except OSError as exc:
                     failures[endpoint] = str(exc)
             # 浏览立即返回但没有答案时退出，避免空转。
